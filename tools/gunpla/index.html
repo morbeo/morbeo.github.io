@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gunpla Forge</title>
+<style>
+:root{--bg:#eef1f5;--panel:#fff;--line:#d9dee6;--ink:#1d2430;--mute:#697386;--acc:#2f6fed;--accbg:#e8f0ff}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;font:13px/1.35 system-ui,-apple-system,Segoe UI,sans-serif;color:var(--ink);background:var(--bg)}
+#app{display:grid;grid-template-columns:336px 1fr;height:100vh}
+aside{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+header{padding:12px 14px 6px}
+header b{font-size:16px}
+header span{color:var(--mute);margin-left:6px}
+#tabs{display:flex;gap:4px;padding:6px 10px;border-bottom:1px solid var(--line)}
+#tabs button{flex:1;padding:6px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer;color:var(--ink)}
+#tabs button.on{background:var(--accbg);border-color:var(--acc);color:var(--acc);font-weight:600}
+#panels{overflow:auto;padding:6px 14px 18px;flex:1}
+section[hidden]{display:none}
+h4{margin:14px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
+.row{display:grid;grid-template-columns:96px 1fr 44px;gap:8px;align-items:center;margin:5px 0}
+.row.s2{grid-template-columns:96px 1fr}
+.row output{text-align:right;color:var(--mute);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}
+select,input[type=number]{width:100%;padding:4px 6px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink)}
+input[type=color]{width:100%;height:26px;border:1px solid var(--line);border-radius:5px;padding:1px;background:#fff}
+.btns{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+button.b{padding:6px 10px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer;color:var(--ink)}
+button.b:hover{border-color:var(--acc);color:var(--acc)}
+button.p{background:var(--acc);border-color:var(--acc);color:#fff}
+button.p:hover{color:#fff;filter:brightness(1.08)}
+label.chk{display:flex;gap:6px;align-items:center;margin:5px 0}
+table{width:100%;border-collapse:collapse}
+td{padding:3px 0;border-bottom:1px solid var(--line)}
+td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+ul{margin:4px 0;padding-left:18px;color:var(--mute)}
+.warn{color:#b45309}
+main{position:relative;min-width:0;min-height:0}
+canvas{display:block;width:100%;height:100%}
+#hint{position:absolute;left:12px;bottom:10px;color:var(--mute);background:rgba(255,255,255,.8);padding:3px 8px;border-radius:6px;pointer-events:none}
+#toast{position:absolute;right:12px;top:12px;background:#fff;border:1px solid var(--line);padding:6px 10px;border-radius:6px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.on{opacity:1}
+@media(max-width:760px){#app{grid-template-columns:1fr;grid-template-rows:55vh 1fr}main{order:-1}aside{border-right:0;border-top:1px solid var(--line)}}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="app">
+  <aside>
+    <header><b>Gunpla Forge</b><span>procedural kit editor</span></header>
+    <nav id="tabs"><button data-t="build" class="on">Build</button><button data-t="pose">Pose</button><button data-t="print">Print</button></nav>
+    <div id="panels"><section id="build"></section><section id="pose" hidden></section><section id="print" hidden></section></div>
+  </aside>
+  <main id="view"><canvas id="cv"></canvas><div id="hint">Drag: orbit · Right-drag: pan · Wheel: zoom · Click a part: select its joint</div><div id="toast"></div></main>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+
+/* ---------- state ---------- */
+const DEF={seed:7,height:150,head:'vfin',shoulder:'box',pack:'cannons',skirt:true,shield:true,rifle:true,
+  leg:1,torso:1,width:1,limb:1,headS:1,foot:1,bevel:.6,
+  c:{main:'#f2f2f0',sec:'#2c55b8',acc:'#d8332b',yel:'#f2c21b',joint:'#5c6470',dark:'#2b2f38'}};
+const ARCH={
+  Hero:{head:'vfin',shoulder:'box',pack:'cannons',skirt:true,shield:true,rifle:true,leg:1,torso:1,width:1,limb:1,headS:1,foot:1,c:{main:'#f2f2f0',sec:'#2c55b8',acc:'#d8332b',yel:'#f2c21b'}},
+  Grunt:{head:'mono',shoulder:'round',pack:'none',skirt:true,shield:false,rifle:true,leg:.95,torso:1.05,width:1.05,limb:1.15,headS:1.05,foot:1.05,c:{main:'#6f9a66',sec:'#4a7344',acc:'#d93a8c',yel:'#c9b94a'}},
+  Heavy:{head:'dome',shoulder:'spike',pack:'cannons',skirt:true,shield:true,rifle:false,leg:.85,torso:1.15,width:1.25,limb:1.35,headS:.9,foot:1.25,c:{main:'#aeb4bd',sec:'#b3402b',acc:'#3a3f48',yel:'#f2c21b'}},
+  Sleek:{head:'horn',shoulder:'box',pack:'wings',skirt:false,shield:false,rifle:true,leg:1.25,torso:.9,width:.85,limb:.8,headS:.9,foot:.9,c:{main:'#e9edf2',sec:'#c93a3a',acc:'#2b2f38',yel:'#f2c21b'}}
+};
+let P=structuredClone(DEF);
+let pose={}, sel='shoulderR';
+const opt={sym:true,ground:true,lines:true,bed:220,gap:6,clear:.3};
+const KEY='gunpla-forge-v1';
+try{const s=JSON.parse(localStorage.getItem(KEY)||'null');if(s){P=Object.assign(structuredClone(DEF),s.P,{c:Object.assign({},DEF.c,s.P&&s.P.c)});pose=s.pose||{};sel=s.sel||sel;Object.assign(opt,s.opt||{});}}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify({P,pose,sel,opt}))}catch(e){}};
+
+/* ---------- joint spec (angles in degrees; ui axes: p,y,r) ---------- */
+const SPEC={
+  pelvis:{p:[-25,25],y:[-45,45],r:[-20,20],sx:1,o:'YXZ',lab:['Lean','Turn','Tilt']},
+  waist:{p:[-20,30],y:[-45,45],r:[-20,20],sx:1,o:'YXZ',lab:['Lean','Turn','Tilt']},
+  neck:{p:[-35,35],y:[-70,70],r:[-20,20],sx:1,o:'YXZ',lab:['Nod','Turn','Tilt']},
+  shoulder:{p:[-60,180],y:[-90,90],r:[-20,100],sx:-1,o:'ZXY',lab:['Swing','Twist','Raise']},
+  elbow:{p:[0,145],y:[-90,90],r:[0,0],sx:-1,o:'ZXY',lab:['Bend','Twist','']},
+  wrist:{p:[-45,60],y:[-90,90],r:[-45,45],sx:-1,o:'ZXY',lab:['Bend','Twist','Tilt']},
+  hip:{p:[-50,110],y:[-45,45],r:[-15,60],sx:-1,o:'ZXY',lab:['Swing','Twist','Spread']},
+  knee:{p:[0,150],y:[0,0],r:[0,0],sx:1,o:'ZXY',lab:['Bend','','']},
+  ankle:{p:[-30,50],y:[0,0],r:[-25,25],sx:-1,o:'ZXY',lab:['Tilt','','Roll']}
+};
+const JOINTS=['pelvis','waist','neck','shoulderL','shoulderR','elbowL','elbowR','wristL','wristR','hipL','hipR','kneeL','kneeR','ankleL','ankleR'];
+const jlabel=n=>n.replace(/([LR])$/,' $1').replace(/^./,c=>c.toUpperCase());
+const spec=n=>SPEC[n.replace(/[LR]$/,'')];
+const side=n=>/L$/.test(n)?1:/R$/.test(n)?-1:1;
+const POSES={
+  Ready:{shoulderL:{p:25,r:12},elbowL:{p:60},shoulderR:{p:22,r:10},elbowR:{p:72},hipL:{r:2},hipR:{r:2}},
+  Neutral:{shoulderL:{r:10},shoulderR:{r:10},elbowL:{p:10},elbowR:{p:10}},
+  'T-pose':{shoulderL:{r:90},shoulderR:{r:90}},
+  Stance:{pelvis:{y:-18},waist:{y:20,p:6},neck:{y:-18},hipL:{p:32,r:8},kneeL:{p:38},ankleL:{p:-6},hipR:{p:-22,r:16},kneeR:{p:30},ankleR:{p:-8},shoulderL:{p:30,r:25},elbowL:{p:60},shoulderR:{p:-20,r:22},elbowR:{p:30}},
+  Aim:{pelvis:{y:-12},waist:{y:12},neck:{y:-12,p:4},shoulderR:{p:82,r:4},elbowR:{p:18},shoulderL:{p:45,r:8},elbowL:{p:95},hipL:{p:20,r:12},kneeL:{p:25},hipR:{p:-15,r:14},kneeR:{p:18},ankleL:{p:-4},ankleR:{p:-4}},
+  Walk:{hipL:{p:28},kneeL:{p:22},ankleL:{p:-8},hipR:{p:-22},kneeR:{p:10},ankleR:{p:15},shoulderL:{p:-28,r:8},elbowL:{p:20},shoulderR:{p:28,r:8},elbowR:{p:40}},
+  Kneel:{waist:{p:8},neck:{p:-8},hipL:{p:90,r:6},kneeL:{p:92},ankleL:{p:-4},hipR:{p:-8,r:6},kneeR:{p:115},ankleR:{p:-35},shoulderL:{p:30,r:12},elbowL:{p:70},shoulderR:{p:35,r:12},elbowR:{p:60}},
+  Victory:{waist:{y:-8},shoulderR:{p:172,r:6},elbowR:{p:8},shoulderL:{p:20,r:18},elbowL:{p:40},hipL:{p:12,r:10},hipR:{p:-10,r:16},kneeL:{p:12},kneeR:{p:10}}
+};
+
+/* ---------- helpers ---------- */
+const rad=d=>d*Math.PI/180;
+const rng=a=>()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+
+function blockGeo(w,h,d,{b=0.5,tt=1,tb=1}={}){
+  b=Math.max(0,Math.min(b,w*.45,h*.45,d*.45));
+  let g;
+  if(b<0.02){g=new THREE.BoxGeometry(w,h,d);}
+  else{
+    const a=w/2-b,c=d/2-b,s=new THREE.Shape();
+    s.moveTo(-a,-c);s.lineTo(a,-c);s.lineTo(a,c);s.lineTo(-a,c);s.closePath();
+    g=new THREE.ExtrudeGeometry(s,{depth:h-2*b,bevelEnabled:true,bevelThickness:b,bevelSize:b,bevelSegments:1,steps:1});
+    g.rotateX(-Math.PI/2);
+  }
+  g.computeBoundingBox();const bb=g.boundingBox;
+  g.translate(-(bb.min.x+bb.max.x)/2,-(bb.min.y+bb.max.y)/2,-(bb.min.z+bb.max.z)/2);
+  if(tt!==1||tb!==1){
+    const p=g.attributes.position;
+    for(let i=0;i<p.count;i++){const t=(p.getY(i)+h/2)/h,s=tb+(tt-tb)*t;p.setX(i,p.getX(i)*s);p.setZ(i,p.getZ(i)*s);}
+    g.computeVertexNormals();
+  }
+  g.computeBoundingBox();
+  return g;
+}
+function meshBox(root){
+  const b=new THREE.Box3();root.updateMatrixWorld(true);
+  root.traverse(o=>{if(o.isMesh&&o.userData.print)b.expandByObject(o,true);});
+  return b;
+}
+
+/* ---------- procedural kit ---------- */
+function buildMech(P){
+  const rnd=rng(P.seed), jit=a=>1+(rnd()-.5)*a;
+  const M={};
+  for(const k in P.c)M[k]=new THREE.MeshStandardMaterial({color:P.c[k],roughness:.5,metalness:.03});
+  M.eye=new THREE.MeshStandardMaterial({color:'#4bd8ff',emissive:'#4bd8ff',emissiveIntensity:.5,roughness:.3});
+  M.pink=new THREE.MeshStandardMaterial({color:'#ff4fa0',emissive:'#ff4fa0',emissiveIntensity:.4,roughness:.3});
+  const lineMat=new THREE.LineBasicMaterial({color:0x222a36,transparent:true,opacity:.5});
+  lineMat.visible=opt.lines;
+  const bev=P.bevel*.9;
+  const root=new THREE.Group(),J={},parts=[],meshes=[],pads={};
+  const jt=(n,par,x,y,z)=>{const o=new THREE.Object3D();o.position.set(x,y,z);o.userData.joint=n;par.add(o);J[n]=o;return o};
+  const pt=(n,par)=>{const g=new THREE.Group();g.userData.part=n;par.add(g);parts.push(g);return g};
+  const add=(g,geo,mat,x,y,z,rot,sc)=>{
+    const m=new THREE.Mesh(geo,M[mat]);m.position.set(x,y,z);
+    if(rot)m.rotation.set(rot[0]||0,rot[1]||0,rot[2]||0);
+    if(sc)m.scale.set(sc[0],sc[1],sc[2]);
+    m.castShadow=m.receiveShadow=true;m.userData.print=true;
+    m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo,30),lineMat));
+    g.add(m);meshes.push(m);return m;};
+  const B=(g,w,h,d,mat,x,y,z,o={})=>add(g,blockGeo(w,h,d,{b:bev,tt:o.tt,tb:o.tb}),mat,x,y,z,o.rot);
+  const C=(g,rt,rb,h,mat,x,y,z,o={})=>add(g,new THREE.CylinderGeometry(rt,rb,h,o.seg||18),mat,x,y,z,o.rot);
+  const S=(g,r,mat,x,y,z,sc)=>add(g,new THREE.SphereGeometry(r,16,12),mat,x,y,z,null,sc);
+
+  const wd=P.width,lm=P.limb,hs=P.headS,LG=P.leg,TR=P.torso,FT=P.foot;
+  /* pelvis + skirts */
+  const pelW=16*wd,pelH=8,pelD=11;
+  const pelvis=jt('pelvis',root,0,0,0);
+  let g=pt('pelvis',pelvis);
+  B(g,pelW,pelH,pelD,'sec',0,0,0,{tb:.9});
+  B(g,pelW*.36,pelH*.8,1.6,'acc',0,-.3,pelD/2+.1);
+  if(P.skirt){
+    g=pt('skirtFront',pelvis);B(g,pelW*.5,8,1.8,'main',0,-pelH/2-3,pelD/2+.6,{rot:[-.12,0,0],tb:.85});
+    g=pt('skirtRear',pelvis);B(g,pelW*.7,7.5,1.8,'main',0,-pelH/2-2.7,-pelD/2-.6,{rot:[.12,0,0],tb:.85});
+    for(const m of[1,-1]){g=pt('skirtSide'+(m>0?'L':'R'),pelvis);B(g,1.8,7.5,8,'main',m*(pelW/2+.9),-pelH/2-2.5,0,{rot:[0,0,m*.12],tb:.85});}
+  }
+  /* waist + chest */
+  const waist=jt('waist',pelvis,0,pelH/2-.5,0);
+  g=pt('abdomen',waist);B(g,pelW*.62,6,pelD*.7,'dark',0,1.5,0);
+  const chW=19*wd,chH=13*TR,chD=12.5,chY=3.5,cy=chY+chH/2;
+  g=pt('chest',waist);
+  B(g,chW,chH,chD,'main',0,cy,0,{tb:.84});
+  B(g,chW*.56,chH*.34,1.6,'sec',0,cy-chH*.24,chD/2+.2,{tb:.9});
+  const ventW=chW*(.14+.04*rnd());
+  for(const m of[1,-1])B(g,ventW,chH*.28,1.8,'yel',m*chW*.28,cy+chH*.16,chD/2+.1);
+  B(g,chW*.3,chH*.3,1.4,'acc',0,cy+chH*.2,chD/2+.3);
+  B(g,chW*.78,chH*.5,1.6,'dark',0,cy+chH*.05,-chD/2-.2);
+  /* backpack */
+  if(P.pack!=='none'){
+    g=pt('pack',waist);
+    B(g,chW*.6,chH*.72,5,'dark',0,cy+chH*.05,-chD/2-2.8);
+    if(P.pack==='cannons'){
+      for(const m of[1,-1]){
+        const gg=pt('cannon'+(m>0?'L':'R'),waist);
+        C(gg,1.3,1.3,15,'sec',m*chW*.24,cy+chH*.32+2,-chD/2-4.8,{rot:[.28,0,0]});
+        C(gg,1.6,1.6,2,'joint',m*chW*.24,cy+chH*.32+9,-chD/2-3.6,{rot:[.28,0,0]});
+      }
+    }else{
+      for(const m of[1,-1]){
+        const gg=pt('binder'+(m>0?'L':'R'),waist);
+        B(gg,1.5,17,7,'main',m*chW*.3,cy+chH*.2+6,-chD/2-6,{rot:[0,0,-m*.5]});
+        B(gg,1.7,6,7.2,'acc',m*chW*.3-m*.1,cy+chH*.2+10,-chD/2-6.05,{rot:[0,0,-m*.5]});
+      }
+    }
+  }
+  /* neck + head */
+  const neck=jt('neck',waist,0,chY+chH-.2,0);
+  g=pt('neck',neck);C(g,2.2,2.6,3.2,'joint',0,1,0);
+  g=pt('head',neck);
+  const hw=8.4*hs,hh=8*hs,hd=9.2*hs,hy=2.4+hh/2;
+  if(P.head==='vfin'||P.head==='horn'){
+    B(g,hw,hh,hd,'main',0,hy,0,{tb:.9});
+    B(g,hw*.78,hh*.34,1.2,'dark',0,hy-hh*.02,hd/2+.1);
+    for(const m of[1,-1]){
+      B(g,hw*.2,hh*.14,1,'eye',m*hw*.2,hy-hh*.02,hd/2+.6);
+      B(g,1.2,hh*.5,hd*.6,'sec',m*(hw/2+.3),hy-hh*.05,-hd*.05);
+    }
+    B(g,hw*.34,hh*.24,1.4,'acc',0,hy-hh*.34,hd/2);
+    if(P.head==='vfin'){
+      const a=.5+.12*rnd();
+      for(const m of[1,-1])B(g,1,hh*.8*jit(.2),.8,'yel',m*hw*.2,hy+hh*.7,hd*.3,{rot:[.1,0,-m*a]});
+    }else B(g,1.4,hh*.95,1.2,'yel',0,hy+hh/2+hh*.4,hd*.3,{rot:[.25,0,0],tt:.35});
+  }else{
+    const mono=P.head==='mono',r=hw*.6,fz=r*1.1;
+    S(g,r,mono?'sec':'main',0,hy,0,[1,.95,1.1]);
+    B(g,hw*.85,hh*.34,3,'dark',0,hy,fz-.6);
+    B(g,hw*(mono?.6:.7),hh*.1,.8,mono?'pink':'eye',0,hy+hh*.02,fz+.9);
+    if(mono){
+      for(const m of[1,-1])C(g,.5,.5,hh*.6,'dark',m*hw*.22,hy-hh*.5,fz-1.4);
+      C(g,0,1.1,hh*.8,'yel',hw*.45,hy+hh*.55,0,{rot:[0,0,-.4]});
+    }else{
+      B(g,hw*.5,hh*.25,2,'sec',0,hy-hh*.4,fz-1.2);
+      C(g,.4,.4,hh*.9,'joint',hw*.3,hy+hh*.7,-hd*.1);
+    }
+  }
+  /* arms */
+  const UA=14,FA=15;
+  const shX=chW/2+3.4,shY=chY+chH-4.3;
+  for(const m of[1,-1]){
+    const s=m>0?'L':'R';
+    const sh=jt('shoulder'+s,waist,m*shX,shY,0);
+    g=pt('shoulderBall'+s,sh);S(g,3.3,'joint',0,0,0);
+    g=pt('shoulderPad'+s,sh);pads[s]=g;
+    const k=jit(.16);
+    if(P.shoulder==='round'){
+      S(g,5.2*k,'main',m*2,2.8,0,[1,.85,1.05]);
+      C(g,5.3*k,5.3*k,1.6,'sec',m*2,1.4,0,{seg:20});
+    }else{
+      B(g,8.6*k,7.4*k,10*k,'main',m*2.3,3.2,0,{tb:.82});
+      B(g,6.4*k,1.2,8.4*k,'sec',m*2.3,3.2+3.7*k,0);
+      if(P.shoulder==='spike')for(let i=-1;i<=1;i++)C(g,0,1.1,3.6,'yel',m*2.3+i*2.6,3.2+3.7*k+2.6,0);
+    }
+    g=pt('upperArm'+s,sh);
+    B(g,7.2*lm,UA,7.6*lm,'main',0,-UA/2-1.6,0,{tb:.88});
+    B(g,7.6*lm,2.2,8*lm,'sec',0,-UA-.4,0);
+    const el=jt('elbow'+s,sh,0,-(UA+2.2),0);
+    g=pt('foreArm'+s,el);S(g,2.9,'joint',0,0,0);
+    B(g,8*lm,FA,8.4*lm,'main',0,-FA/2-1.4,0,{tb:.76});
+    B(g,8.6*lm,FA*.52,1.4,'sec',0,-FA*.34-1.4,4.6*lm);
+    if(P.shield&&m>0){
+      g=pt('shield',el);
+      B(g,1.8,26,15,'main',4*lm+1.4,-FA*.5-1.4,0,{tb:.72});
+      B(g,2.4,3.4,15.6,'acc',4*lm+1.5,-FA*.5-1.4+6,0);
+      B(g,2.4,20,2.4,'sec',4*lm+1.5,-FA*.5-1.4-1,0);
+    }
+    const wr=jt('wrist'+s,el,0,-(FA+2.2),0);
+    g=pt('hand'+s,wr);S(g,2.2,'joint',0,0,0);
+    B(g,4.8*lm,5.6,4.6*lm,'main',0,-3.6,0);
+    B(g,1.5,3.2,1.7,'main',-m*2.9,-2.8,1.4);
+    if(P.rifle&&m<0){
+      g=pt('rifle',wr);
+      B(g,3,22,4.4,'dark',0,-9.1,.4);
+      C(g,.9,.9,12,'joint',0,-25,.4);
+      B(g,1.6,7,1.8,'sec',0,-8,3.4);
+      B(g,2.4,3.2,5.4,'yel',0,-12,-3.6);
+    }
+  }
+  /* legs */
+  const TH=19*LG,SH=21*LG,hipX=5.4*wd;
+  for(const m of[1,-1]){
+    const s=m>0?'L':'R';
+    const hp=jt('hip'+s,pelvis,m*hipX,-pelH/2+.2,0);
+    g=pt('thigh'+s,hp);S(g,3.4,'joint',0,0,0);
+    B(g,8.6*lm,TH,9.4*lm,'main',0,-TH/2-1.8,0,{tb:.84});
+    B(g,9*lm,3,9.8*lm,'sec',0,-TH-.2,0);
+    const kn=jt('knee'+s,hp,0,-(TH+3.2),0);
+    g=pt('shin'+s,kn);S(g,3.1,'joint',0,0,0);
+    B(g,8.2*lm,SH,9.6*lm,'main',0,-SH/2-1.6,0,{tb:.7});
+    B(g,6.6*lm,5.6,2.4,'sec',0,.8,4.4*lm+.6);
+    B(g,5.6*lm,SH*.5*jit(.2),1.3,'sec',0,-SH*.42-1.6,4.9*lm+.1,{tb:.8});
+    B(g,7*lm,SH*.55,3.6,'sec',0,-SH*.42-1.6,-(4.8*lm+1.5),{tb:.65});
+    const an=jt('ankle'+s,kn,0,-(SH+3.2),0);
+    g=pt('foot'+s,an);S(g,2.8,'joint',0,0,0);
+    const fw=8.8*FT,fl=14.5*FT,fh=4.4;
+    B(g,fw,fh,fl,'main',0,-3.4,fl*.2);
+    B(g,fw*.92,fh*.9,fl*.3,'sec',0,-3.5,fl*.58);
+    B(g,fw*.7,fh*.95,fl*.22,'sec',0,-3.5,fl*.2-fl*.41);
+    B(g,fw*.82,3.2,fl*.45,'main',0,-.6,fl*.08);
+  }
+  /* calibrate so head-to-toe = requested height (mm) */
+  root.updateMatrixWorld(true);
+  const bb=meshBox(root),U=P.height/(bb.max.y-bb.min.y);
+  root.scale.setScalar(U);
+  return {root,J,parts,meshes,pads,lineMat,U};
+}
+
+/* ---------- scene ---------- */
+const cv=document.getElementById('cv'),view=document.getElementById('view');
+const renderer=new THREE.WebGLRenderer({canvas:cv,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+const scene=new THREE.Scene();scene.background=new THREE.Color('#eef1f5');
+const cam=new THREE.PerspectiveCamera(35,1,1,5000);
+const controls=new OrbitControls(cam,cv);controls.enableDamping=true;controls.maxPolarAngle=Math.PI*.495;
+scene.add(new THREE.HemisphereLight(0xffffff,0xb8c0cc,1.1));
+const sun=new THREE.DirectionalLight(0xffffff,2.2);sun.position.set(160,320,220);sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);Object.assign(sun.shadow.camera,{left:-300,right:300,top:300,bottom:-300,near:10,far:1200});sun.shadow.bias=-.0005;
+scene.add(sun);
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(1600,1600).rotateX(-Math.PI/2),new THREE.ShadowMaterial({opacity:.18}));floor.receiveShadow=true;scene.add(floor);
+const grid=new THREE.GridHelper(600,60,0xc5ccd6,0xdde2ea);grid.position.y=.02;scene.add(grid);
+function resize(){const w=view.clientWidth,h=view.clientHeight;renderer.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();}
+new ResizeObserver(resize).observe(view);resize();
+function frame(){const H=P.height;cam.position.set(H*1.0,H*.75,H*1.8);controls.target.set(0,H*.5,0);controls.update();}
+(function loop(){requestAnimationFrame(loop);controls.update();renderer.render(scene,cam);})();
+
+/* ---------- rig ---------- */
+let mech=null,gizmo=null,poseH=0;
+function mkGizmo(){
+  const g=new THREE.Group();
+  const t=(rot,col)=>{const m=new THREE.Mesh(new THREE.TorusGeometry(6,.28,6,40),new THREE.MeshBasicMaterial({color:col,depthTest:false,transparent:true,opacity:.9}));m.rotation.set(...rot);m.renderOrder=999;return m;};
+  g.add(t([0,Math.PI/2,0],0xe5484d),t([Math.PI/2,0,0],0x30a46c),t([0,0,0],0x2f6fed));return g;
+}
+function applyPose(){
+  if(!mech)return;
+  const cl=(a,[lo,hi])=>Math.max(lo,Math.min(hi,a||0));
+  for(const [n,o] of Object.entries(mech.J)){
+    const sp=spec(n),v=pose[n]||{},m=side(n);
+    o.rotation.set(sp.sx*rad(cl(v.p,sp.p)),m*rad(cl(v.y,sp.y)),m*rad(cl(v.r,sp.r)),sp.o);
+  }
+  for(const s of['L','R']){const pad=mech.pads[s],sh=mech.J['shoulder'+s];if(pad)pad.rotation.set(-.55*sh.rotation.x,0,-.55*sh.rotation.z);}
+  mech.root.position.set(0,0,0);
+  const b=meshBox(mech.root);poseH=b.max.y-b.min.y;
+  if(opt.ground)mech.root.position.y=-b.min.y;
+  mech.root.updateMatrixWorld(true);
+  const el=document.getElementById('st-h');if(el)el.textContent=poseH.toFixed(1)+' mm';
+}
+function geoVolume(g){
+  const p=g.attributes.position,ix=g.index,n=ix?ix.count:p.count;let v=0;
+  const a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
+  for(let i=0;i<n;i+=3){
+    a.fromBufferAttribute(p,ix?ix.getX(i):i);b.fromBufferAttribute(p,ix?ix.getX(i+1):i+1);c.fromBufferAttribute(p,ix?ix.getX(i+2):i+2);
+    v+=a.dot(b.cross(c))/6;
+  }
+  return Math.abs(v);
+}
+function stats(){
+  let tris=0,vol=0,small=0;const U=mech.U;
+  for(const m of mech.meshes){
+    const g=m.geometry;m.updateMatrix();
+    tris+=(g.index?g.index.count:g.attributes.position.count)/3;
+    vol+=geoVolume(g)*Math.abs(m.matrix.determinant())*U**3/1000;
+    if(!g.boundingBox)g.computeBoundingBox();
+    const sz=new THREE.Vector3();g.boundingBox.getSize(sz);
+    if(Math.min(sz.x*m.scale.x,sz.y*m.scale.y,sz.z*m.scale.z)*U<1)small++;
+  }
+  const set=(id,t)=>{const e=document.getElementById(id);if(e)e.textContent=t;};
+  set('st-parts',mech.parts.length);set('st-tris',Math.round(tris).toLocaleString());
+  set('st-vol',vol.toFixed(1)+' cm³');set('st-mass',(vol*1.24).toFixed(0)+' g');
+  const w=document.getElementById('st-small');if(w){w.textContent=small?`${small} features thinner than 1 mm`:'none';w.className=small?'warn':'';}
+}
+function rebuild(){
+  if(mech){scene.remove(mech.root);mech.root.traverse(o=>{if(o.geometry)o.geometry.dispose();});}
+  mech=buildMech(P);scene.add(mech.root);
+  gizmo=gizmo||mkGizmo();
+  (mech.J[sel]||mech.J.pelvis).add(gizmo);
+  applyPose();stats();save();
+}
+let queued=false;const schedule=()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;rebuild();});};
+
+/* ---------- click to select joint ---------- */
+const ray=new THREE.Raycaster(),ptr=new THREE.Vector2();let down=null;
+cv.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY];});
+cv.addEventListener('pointerup',e=>{
+  if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>4)return;
+  const r=cv.getBoundingClientRect();ptr.set((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height)*2+1);
+  ray.setFromCamera(ptr,cam);
+  const hit=ray.intersectObjects(mech.meshes,false)[0];if(!hit)return;
+  let o=hit.object;while(o&&!o.userData.joint)o=o.parent;
+  if(o)selectJoint(o.userData.joint);
+});
+
+/* ---------- UI: build tab ---------- */
+const $=id=>document.getElementById(id);
+function h(tag,attrs={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k==='on')for(const[ev,fn]of Object.entries(v))e.addEventListener(ev,fn);else if(k==='text')e.textContent=v;else e.setAttribute(k,v);}kids.flat().forEach(c=>e.append(c));return e;}
+const ctrls=[];
+function ctl(kind,key,label,a,b,c){
+  const row=h('div',{class:'row'+(kind==='sel'||kind==='clr'?' s2':'')});
+  let inp;
+  if(kind==='rng'){
+    inp=h('input',{type:'range',min:a,max:b,step:c});
+    const out=h('output');
+    inp.addEventListener('input',()=>{P[key]=+inp.value;out.textContent=inp.value;schedule();});
+    row.append(h('span',{text:label}),inp,out);
+    ctrls.push(()=>{inp.value=P[key];out.textContent=P[key];});
+  }else if(kind==='sel'){
+    inp=h('select',{},a.map(([v,t])=>h('option',{value:v,text:t})));
+    inp.addEventListener('change',()=>{P[key]=inp.value;schedule();});
+    row.append(h('span',{text:label}),inp);ctrls.push(()=>{inp.value=P[key];});
+  }else if(kind==='clr'){
+    inp=h('input',{type:'color'});
+    inp.addEventListener('input',()=>{P.c[key]=inp.value;schedule();});
+    row.append(h('span',{text:label}),inp);ctrls.push(()=>{inp.value=P.c[key];});
+  }
+  return row;
+}
+function chk(label,get,set){
+  const i=h('input',{type:'checkbox'});i.addEventListener('change',()=>set(i.checked));
+  ctrls.push(()=>{i.checked=get();});return h('label',{class:'chk'},i,label);
+}
+const syncUI=()=>ctrls.forEach(f=>f());
+function applyArch(a){const c=Object.assign({},P.c,a.c);Object.assign(P,a,{c});syncUI();schedule();}
+function randomize(){
+  const R=Math.random,pick=a=>a[Math.floor(R()*a.length)],rg=(lo,hi)=>+(lo+R()*(hi-lo)).toFixed(2);
+  Object.assign(P,{seed:Math.floor(R()*9999),head:pick(['vfin','horn','mono','dome']),shoulder:pick(['box','round','spike']),pack:pick(['cannons','wings','none']),
+    skirt:R()>.3,shield:R()>.5,rifle:R()>.3,leg:rg(.8,1.3),torso:rg(.85,1.2),width:rg(.85,1.25),limb:rg(.8,1.35),headS:rg(.85,1.15),foot:rg(.9,1.2)});
+  const hue=Math.floor(R()*360),hsl=(hh,s,l)=>`#${new THREE.Color().setHSL(hh/360,s,l).getHexString()}`;
+  P.c.main=hsl(hue,.08,.9);P.c.sec=hsl(hue,.6,.4);P.c.acc=hsl((hue+160)%360,.7,.5);
+  syncUI();schedule();
+}
+const bd=$('build');
+bd.append(
+  h('h4',{text:'Archetype'}),
+  h('div',{class:'btns'},Object.keys(ARCH).map(k=>h('button',{class:'b',text:k,on:{click:()=>applyArch(ARCH[k])}})),h('button',{class:'b',text:'🎲 Random',on:{click:randomize}})),
+  h('h4',{text:'Parts'}),
+  (()=>{const i=h('input',{type:'number',min:0,max:99999,step:1});i.addEventListener('input',()=>{P.seed=+i.value||0;schedule();});ctrls.push(()=>{i.value=P.seed;});return h('div',{class:'row s2'},h('span',{text:'Detail seed'}),i);})(),
+  ctl('sel','head','Head',[['vfin','V-fin'],['horn','Horn'],['mono','Mono-eye'],['dome','Dome']]),
+  ctl('sel','shoulder','Shoulders',[['box','Box'],['round','Round'],['spike','Spiked']]),
+  ctl('sel','pack','Backpack',[['cannons','Cannons'],['wings','Binders'],['none','None']]),
+  chk('Skirt armor',()=>P.skirt,v=>{P.skirt=v;schedule();}),
+  chk('Shield (left arm)',()=>P.shield,v=>{P.shield=v;schedule();}),
+  chk('Rifle (right hand)',()=>P.rifle,v=>{P.rifle=v;schedule();}),
+  chk('Panel lines',()=>opt.lines,v=>{opt.lines=v;mech.lineMat.visible=v;save();}),
+  h('h4',{text:'Proportions'}),
+  ctl('rng','height','Height (mm)',60,250,1),ctl('rng','leg','Legs',.7,1.4,.01),ctl('rng','torso','Torso',.7,1.4,.01),
+  ctl('rng','width','Shoulder width',.7,1.4,.01),ctl('rng','limb','Limb thickness',.7,1.5,.01),
+  ctl('rng','headS','Head',.7,1.4,.01),ctl('rng','foot','Feet',.8,1.4,.01),ctl('rng','bevel','Chamfer',0,1,.01),
+  h('h4',{text:'Colours'}),
+  ...[['main','Main'],['sec','Secondary'],['acc','Accent'],['yel','Detail'],['joint','Joints'],['dark','Dark']].map(([k,l])=>ctl('clr',k,l)),
+  h('div',{class:'btns'},h('button',{class:'b',text:'Reset design',on:{click:()=>{P=structuredClone(DEF);syncUI();schedule();}}}))
+);
+
+/* ---------- UI: pose tab ---------- */
+const pz=$('pose');
+const jsel=h('select',{},JOINTS.map(n=>h('option',{value:n,text:jlabel(n)})));
+jsel.addEventListener('change',()=>selectJoint(jsel.value));
+const axes={};
+const axRows=['p','y','r'].map((k,i)=>{
+  const inp=h('input',{type:'range',step:1}),out=h('output'),lab=h('span');
+  inp.addEventListener('input',()=>{
+    const set=n=>{(pose[n]=pose[n]||{})[k]=+inp.value;};
+    set(sel);
+    const twin=sel.replace(/[LR]$/,c=>c==='L'?'R':'L');
+    if(opt.sym&&twin!==sel)set(twin);
+    out.textContent=inp.value+'°';applyPose();save();
+  });
+  axes[k]={inp,out,lab};
+  return h('div',{class:'row'},lab,inp,out);
+});
+function refreshPose(){
+  const sp=spec(sel),v=pose[sel]||{};
+  jsel.value=sel;
+  ['p','y','r'].forEach((k,i)=>{
+    const a=axes[k],[lo,hi]=sp[k],row=a.inp.parentElement;
+    row.style.display=lo===hi?'none':'';
+    a.inp.min=lo;a.inp.max=hi;a.inp.value=v[k]||0;a.out.textContent=(v[k]||0)+'°';a.lab.textContent=sp.lab[i];
+  });
+}
+function selectJoint(n){
+  sel=n;if(mech&&mech.J[n])mech.J[n].add(gizmo);
+  refreshPose();save();
+}
+pz.append(
+  h('h4',{text:'Presets'}),
+  h('div',{class:'btns'},Object.keys(POSES).map(k=>h('button',{class:'b',text:k,on:{click:()=>{pose=structuredClone(POSES[k]);applyPose();refreshPose();save();}}}))),
+  h('h4',{text:'Joint'}),
+  h('div',{class:'row s2'},h('span',{text:'Selected'}),jsel),
+  ...axRows,
+  chk('Mirror left/right while editing',()=>opt.sym,v=>{opt.sym=v;save();}),
+  chk('Keep feet on the ground',()=>opt.ground,v=>{opt.ground=v;applyPose();save();}),
+  h('div',{class:'btns'},
+    h('button',{class:'b',text:'Reset joint',on:{click:()=>{delete pose[sel];applyPose();refreshPose();save();}}}),
+    h('button',{class:'b',text:'Copy L → R',on:{click:()=>{for(const n of JOINTS)if(/L$/.test(n)&&pose[n])pose[n.replace(/L$/,'R')]=structuredClone(pose[n]);applyPose();refreshPose();save();}}}),
+    h('button',{class:'b',text:'Reset pose',on:{click:()=>{pose={};applyPose();refreshPose();save();}}}),
+    h('button',{class:'b',text:'Reset view',on:{click:frame}}))
+);
+
+/* ---------- export: STL + zip ---------- */
+const toZup=new THREE.Matrix4().makeRotationX(Math.PI/2);   // (x,y,z) -> (x,-z,y)
+const ROTS=(()=>{const X=new THREE.Matrix4().makeRotationX(Math.PI/2),Z=new THREE.Matrix4().makeRotationZ(Math.PI/2),I=new THREE.Matrix4();
+  const mul=(...a)=>a.reduce((r,x)=>r.clone().multiply(x));return[I,X,Z,mul(X,Z),mul(Z,X),mul(X,Z,X)];})();
+function geoTris(geo,M,out){
+  const p=geo.attributes.position,ix=geo.index,n=ix?ix.count:p.count,v=new THREE.Vector3();
+  for(let i=0;i<n;i++){v.fromBufferAttribute(p,ix?ix.getX(i):i).applyMatrix4(M);out.push(v.x,v.y,v.z);}
+}
+function xf(pts,M){const o=new Array(pts.length),v=new THREE.Vector3();for(let i=0;i<pts.length;i+=3){v.set(pts[i],pts[i+1],pts[i+2]).applyMatrix4(M);o[i]=v.x;o[i+1]=v.y;o[i+2]=v.z;}return o;}
+function bbox(pts){const mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9];for(let i=0;i<pts.length;i+=3)for(let k=0;k<3;k++){const x=pts[i+k];if(x<mn[k])mn[k]=x;if(x>mx[k])mx[k]=x;}return{mn,mx,d:[mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2]]};}
+function shift(pts,dx,dy,dz){const o=new Array(pts.length);for(let i=0;i<pts.length;i+=3){o[i]=pts[i]+dx;o[i+1]=pts[i+1]+dy;o[i+2]=pts[i+2]+dz;}return o;}
+function stl(pts,name='gunpla-forge'){
+  const n=pts.length/9,buf=new ArrayBuffer(84+50*n),dv=new DataView(buf);
+  for(let i=0;i<Math.min(80,name.length);i++)dv.setUint8(i,name.charCodeAt(i));
+  dv.setUint32(80,n,true);let o=84;
+  for(let t=0;t<n;t++){
+    const i=t*9,ux=pts[i+3]-pts[i],uy=pts[i+4]-pts[i+1],uz=pts[i+5]-pts[i+2],vx=pts[i+6]-pts[i],vy=pts[i+7]-pts[i+1],vz=pts[i+8]-pts[i+2];
+    let nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;const l=Math.hypot(nx,ny,nz)||1;
+    dv.setFloat32(o,nx/l,true);dv.setFloat32(o+4,ny/l,true);dv.setFloat32(o+8,nz/l,true);o+=12;
+    for(let k=0;k<9;k++,o+=4)dv.setFloat32(o,pts[i+k],true);
+    o+=2;
+  }
+  return new Uint8Array(buf);
+}
+const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
+const crc32=d=>{let c=~0;for(let i=0;i<d.length;i++)c=CRC[(c^d[i])&255]^(c>>>8);return(~c)>>>0;};
+function zip(files){
+  const enc=new TextEncoder(),chunks=[],cd=[];let off=0;
+  for(const f of files){
+    const nm=enc.encode(f.name),sz=f.data.length,crc=crc32(f.data);
+    const lh=new DataView(new ArrayBuffer(30));
+    lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint16(12,0x21,true);lh.setUint32(14,crc,true);lh.setUint32(18,sz,true);lh.setUint32(22,sz,true);lh.setUint16(26,nm.length,true);
+    chunks.push(new Uint8Array(lh.buffer),nm,f.data);
+    const ch=new DataView(new ArrayBuffer(46));
+    ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint16(14,0x21,true);ch.setUint32(16,crc,true);ch.setUint32(20,sz,true);ch.setUint32(24,sz,true);ch.setUint16(28,nm.length,true);ch.setUint32(42,off,true);
+    cd.push(new Uint8Array(ch.buffer),nm);off+=30+nm.length+sz;
+  }
+  const cdSize=cd.reduce((a,c)=>a+c.length,0),end=new DataView(new ArrayBuffer(22));
+  end.setUint32(0,0x06054b50,true);end.setUint16(8,files.length,true);end.setUint16(10,files.length,true);end.setUint32(12,cdSize,true);end.setUint32(16,off,true);
+  return new Blob([...chunks,...cd,new Uint8Array(end.buffer)],{type:'application/zip'});
+}
+function toast(t){const e=$('toast');e.textContent=t;e.className='on';clearTimeout(toast.t);toast.t=setTimeout(()=>e.className='',2600);}
+async function saveFile(name,data){
+  let dl=null;try{if(window.claude&&window.claude.use)dl=await window.claude.use('downloads');}catch(e){}
+  const blob=data instanceof Blob?data:new Blob([data]);
+  if(dl){
+    if(/\.stl$/i.test(name)){name=name.replace(/\.stl$/i,'.zip');data=zip([{name:name.replace(/\.zip$/,'.stl'),data:new Uint8Array(await blob.arrayBuffer())}]);}
+    try{await dl.save({filename:name,data:data instanceof Blob?data:blob});toast('Saved '+name);}
+    catch(e){toast(e&&e.code==='declined'?'Cancelled':'Save failed: '+((e&&e.message)||e));}
+  }else{
+    const a=h('a',{href:URL.createObjectURL(blob),download:name});document.body.append(a);a.click();a.remove();toast('Exported '+name);
+  }
+}
+const stamp=()=>`gunpla-${P.seed}-${P.height}mm`;
+function statuePts(){
+  mech.root.updateMatrixWorld(true);const pts=[];
+  for(const m of mech.meshes)geoTris(m.geometry,toZup.clone().multiply(m.matrixWorld),pts);
+  const b=bbox(pts);return shift(pts,-(b.mn[0]+b.mx[0])/2,-(b.mn[1]+b.mx[1])/2,-b.mn[2]);
+}
+function partPts(g){
+  const S=new THREE.Matrix4().makeScale(mech.U,mech.U,mech.U),pts=[];
+  for(const m of g.children){if(!m.isMesh||!m.userData.print)continue;m.updateMatrix();geoTris(m.geometry,S.clone().multiply(m.matrix),pts);}
+  return pts;
+}
+function makeKit(){
+  const items=[];
+  for(const g of mech.parts){
+    const pts=partPts(g);if(!pts.length)continue;
+    let best=null;
+    for(const R of ROTS){const q=xf(pts,R),b=bbox(q),score=b.d[1]*1e4-b.d[0];if(!best||score<best.score)best={q,b,score};}
+    const q=shift(best.q,-best.b.mn[0],-best.b.mn[1],-best.b.mn[2]);
+    items.push({name:g.userData.part,pts:q,d:best.b.d});
+  }
+  items.sort((a,b)=>b.d[2]-a.d[2]);
+  const bed=+opt.bed||220,gap=+opt.gap||6;let cx=0,cz=0,rowD=0;const plate=[],manifest=[],files=[];
+  items.forEach((it,i)=>{
+    if(cx>0&&cx+it.d[0]>bed){cx=0;cz+=rowD+gap;rowD=0;}
+    plate.push(...xf(shift(it.pts,cx,0,cz),toZup));
+    manifest.push({file:`parts/${String(i+1).padStart(2,'0')}_${it.name}.stl`,name:it.name,size_mm:it.d.map(x=>+x.toFixed(2)),triangles:it.pts.length/9,plate_xy_mm:[+cx.toFixed(1),+(-cz-it.d[2]).toFixed(1)]});
+    files.push({name:manifest[i].file,data:stl(xf(it.pts,toZup),it.name)});
+    cx+=it.d[0]+gap;rowD=Math.max(rowD,it.d[2]);
+  });
+  const readme=`Gunpla Forge print kit (${P.height} mm tall, seed ${P.seed})
+- plate.stl: every part laid on its flattest side, packed for a ${bed} mm wide bed (${gap} mm gaps). Z is up.
+- parts/*.stl: the same parts one by one, each resting on the bed, for re-orienting in the slicer.
+- manifest.json: part sizes and plate positions.
+Notes: parts are solid overlapping shells, so enable "union/merge" in your slicer if it asks. Joints here are
+plain balls on the limb parts and do not yet have sockets or clearance (planned clearance ${opt.clear} mm).
+Recommended start: 0.12-0.16 mm layers, 0.4 mm nozzle, 3 walls, 15% infill, tree supports for the shields/fins.
+`;
+  return [{name:'plate.stl',data:stl(plate,'plate')},...files,{name:'manifest.json',data:new TextEncoder().encode(JSON.stringify({height_mm:P.height,seed:P.seed,bed_mm:bed,clearance_mm:+opt.clear,parts:manifest},null,2))},{name:'README.txt',data:new TextEncoder().encode(readme)}];
+}
+
+/* ---------- UI: print tab ---------- */
+const pr=$('print');
+const num=(label,key,min,max,step)=>{const i=h('input',{type:'number',min,max,step});i.addEventListener('input',()=>{opt[key]=+i.value;save();});ctrls.push(()=>{i.value=opt[key];});return h('div',{class:'row s2'},h('span',{text:label}),i);};
+const srow=(l,id)=>h('tr',{},h('td',{text:l}),h('td',{id,text:'–'}));
+pr.append(
+  h('h4',{text:'Model'}),
+  h('table',{},srow('Pose height','st-h'),srow('Parts','st-parts'),srow('Triangles','st-tris'),srow('Solid volume ≈','st-vol'),srow('PLA if solid ≈','st-mass'),srow('Thin features','st-small')),
+  h('h4',{text:'Plate'}),
+  num('Bed width (mm)','bed',60,500,10),num('Part gap (mm)','gap',1,30,1),num('Joint clearance (mm)','clear',.1,1,.05),
+  h('h4',{text:'Export'}),
+  h('div',{class:'btns'},
+    h('button',{class:'b p',text:'Print kit (.zip)',on:{click:async()=>{const f=makeKit();await saveFile(stamp()+'-kit.zip',zip(f));}}}),
+    h('button',{class:'b',text:'Posed statue (.stl)',on:{click:()=>saveFile(stamp()+'-posed.stl',stl(statuePts()))}})),
+  h('h4',{text:'Print plan'}),
+  h('ul',{},
+    h('li',{text:'Kit: each part laid flat on a plate, plus single-part STLs and a manifest.'}),
+    h('li',{text:'Statue: current pose as one fused model, for display only.'}),
+    h('li',{text:'Next: ball sockets with the clearance above, so limbs actually move.'}),
+    h('li',{text:'Next: hollow shells with drain holes, and split large parts to fit the bed.'}),
+    h('li',{text:'Next: min-wall check per part and overhang-aware orientation.'}))
+);
+
+/* ---------- tabs + boot ---------- */
+document.querySelectorAll('#tabs button').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on',x===b));
+  for(const id of['build','pose','print'])$(id).hidden=id!==b.dataset.t;
+}));
+syncUI();
+if(!Object.keys(pose).length)pose=structuredClone(POSES.Ready);
+rebuild();refreshPose();frame();
+window.gf={get mech(){return mech},P,makeKit,statuePts,stl,zip,bbox,setPose:p=>{pose=p;applyPose()},rebuild,selectJoint};
+</script>
+</body>
+</html>
